@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KL-T50 ラベルエディタ</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: "Noto Sans JP", sans-serif; margin: 0; padding: 12px; }
+  h1 { font-size: 18px; margin: 4px 0 10px; }
+  button { padding: 6px 12px; border-radius: 6px; border: 1px solid #888; background: transparent; cursor: pointer; }
+  button.primary { background: #2b6cb0; color: #fff; border-color: #2b6cb0; }
+  button:disabled { opacity: .5; cursor: default; }
+  input[type=text], select, textarea { padding: 6px; border-radius: 6px; border: 1px solid #888; background: transparent; color: inherit; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 52px; }
+  .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 10; }
+  .overlay[hidden] { display: none !important; }
+  .dialog { background: Canvas; color: CanvasText; border-radius: 10px; padding: 20px; width: min(480px, 92vw); box-shadow: 0 8px 30px rgba(0,0,0,.35); }
+  .dialog h2 { margin-top: 0; font-size: 16px; }
+  .row { margin: 12px 0; }
+  .row label { display: block; font-size: 13px; margin-bottom: 4px; opacity: .8; }
+  .layout { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+  .panel { flex: 1 1 340px; min-width: 300px; }
+  .preview-panel { flex: 2 1 420px; min-width: 320px; }
+  .block { border: 1px solid #8886; border-radius: 8px; padding: 10px; margin-bottom: 10px; }
+  .block .controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+  .block .controls select { max-width: 200px; }
+  .preview-box { border: 1px solid #8886; border-radius: 8px; padding: 10px; overflow: auto; background: #7772; text-align: center; }
+  .preview-box img { max-width: 100%; image-rendering: pixelated; background: #fff; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  .status { font-size: 13px; margin-top: 10px; white-space: pre-wrap; word-break: break-all; }
+  .doclist { max-height: 220px; overflow: auto; border: 1px solid #8886; border-radius: 8px; }
+  .doclist div { padding: 8px 10px; cursor: pointer; border-bottom: 1px solid #8883; }
+  .doclist div:hover { background: #8882; }
+  .tape-row { display: flex; gap: 8px; align-items: stretch; }
+  .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 40px; padding: 0; background: #2b6cb0; border-color: #2b6cb0; color: #fff; }
+  .icon-btn svg { width: 22px; height: 22px; fill: currentColor; }
+  .icon-btn.spin svg { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .note { font-size: 12px; opacity: .75; }
+  details { margin-top: 8px; }
+  pre { font-size: 11px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>KL-T50 ラベルエディタ <span class="note">テキスト・画像・QR・枠</span></h1>
+
+<div class="toolbar">
+  <input type="text" id="docName" value="無題" size="24">
+  <span id="docMeta" class="note"></span>
+  <label>枠 <select id="selFrame"><option value="none">なし</option></select></label>
+  <button id="btnSettings">幅・方向を変更</button>
+  <button id="btnSave">保存</button>
+  <button id="btnOpen">開く</button>
+  <button id="btnPrint" class="primary">印刷</button>
+</div>
+
+<div class="layout">
+  <div class="panel" id="blocksPanel">
+    <div id="blocks"></div>
+    <button id="btnAddBlock">＋ テキストを追加</button>
+    <button id="btnAddImage">＋ 画像を追加</button>
+    <button id="btnAddQr">＋ QRを追加</button>
+  </div>
+  <div class="preview-panel">
+    <div class="preview-box"><img id="preview" alt="プレビュー"></div>
+    <div class="status" id="status"></div>
+    <details id="logBox" hidden><summary>印刷ログ</summary><pre id="printLog"></pre></details>
+  </div>
+</div>
+
+<div class="overlay" id="startup">
+  <div class="dialog">
+    <h2>新規ドキュメント</h2>
+    <div class="row"><span id="cassetteInfo">カセットを確認中…</span></div>
+    <div class="row">
+      <label>テープ幅</label>
+      <div class="tape-row">
+        <select id="selTape">
+          <option value="6">6mm（未校正・プレビューのみ）</option>
+          <option value="9">9mm</option>
+          <option value="12">12mm</option>
+          <option value="18" selected>18mm</option>
+          <option value="24">24mm（未校正・プレビューのみ）</option>
+        </select>
+        <button id="btnCassette" class="icon-btn" type="button" title="テープの状態を取得する" aria-label="テープの状態を取得する"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M5.1,16.05Q4.55,15.1 4.28,14.1T4,12.05Q4,8.7 6.33,6.35T12,4h0.18l-1.6-1.6L11.98,1l4,4l-4,4l-1.4-1.4L12.18,6H12Q9.5,6 7.75,7.76T6,12.05q0,0.65 0.15,1.28T6.6,14.55l-1.5,1.5ZM12.03,23l-4-4l4-4l1.4,1.4L11.83,18H12q2.5,0 4.25-1.76T18,11.95q0-0.65-0.15-1.28T17.4,9.45l1.5-1.5Q19.45,8.9 19.73,9.9T20,11.95q0,3.35-2.32,5.7T12,20H11.83l1.6,1.6L12.03,23Z"/></svg></button>
+      </div>
+    </div>
+    <div class="row">
+      <label>印刷方向</label>
+      <select id="selDir">
+        <option value="along" selected>テープ長手方向（通常）</option>
+        <option value="across">テープ幅方向（短いラベル用）</option>
+      </select>
+    </div>
+    <div class="row" style="display:flex; gap:8px;">
+      <button class="primary" id="btnNew">この条件ではじめる</button>
+      <button id="btnOpenFromStart">保存済みを開く</button>
+    </div>
+    <div class="row" id="startDocList" hidden>
+      <div class="doclist" id="startDocs"></div>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="openDialog" hidden>
+  <div class="dialog">
+    <h2>保存済みドキュメント</h2>
+    <div class="doclist" id="openDocs"></div>
+    <div class="row"><button id="btnCloseOpen">閉じる</button></div>
+  </div>
+</div>
+
+<script>
+let FONTS = [];
+let doc = { name: "無題", tape_mm: 18, direction: "along", blocks: [], frame: "none" };
+let previewTimer = null;
+
+const $ = id => document.getElementById(id);
+
+function defaultBlock() {
+  return { type: "text", text: "", font: FONTS.length ? FONTS[0].id : "", size: 64, vertical: false };
+}
+function defaultImageBlock() {
+  return { type: "image", data: "", size: 96, binarize: "threshold", threshold: 128, invert: false };
+}
+function defaultQrBlock() {
+  return { type: "qr", text: "", size: 96, ec: "M" };
+}
+
+function collectDoc() {
+  doc.name = $("docName").value || "無題";
+  doc.frame = $("selFrame").value;
+  doc.blocks = [...document.querySelectorAll(".block")].map(el => {
+    const t = el.dataset.type;
+    const size = parseInt(el.querySelector(".sizeNum").value, 10) || 64;
+    if (t === "image") {
+      return {
+        type: "image",
+        data: el._imgData || "",
+        size,
+        binarize: el.querySelector(".binSel").value,
+        threshold: parseInt(el.querySelector(".thrNum").value, 10) || 128,
+        invert: el.querySelector(".invChk").checked,
+      };
+    }
+    if (t === "qr") {
+      return { type: "qr", text: el.querySelector(".qrText").value, size, ec: el.querySelector(".ecSel").value };
+    }
+    return {
+      type: "text",
+      text: el.querySelector("textarea").value,
+      font: el.querySelector(".fontSel").value,
+      size,
+      vertical: el.querySelector(".vertChk").checked,
+    };
+  });
+  return doc;
+}
+
+function sizeControls(b) {
+  return `<input type="range" class="sizeRange" min="16" max="120" value="${b.size}">
+    <input type="text" class="sizeNum" size="3" value="${b.size}">`;
+}
+
+function renderBlocks() {
+  const wrap = $("blocks");
+  wrap.innerHTML = "";
+  doc.blocks.forEach((b, i) => {
+    const div = document.createElement("div");
+    div.className = "block";
+    div.dataset.type = b.type || "text";
+    let main = "", controls = "";
+    if (b.type === "image") {
+      div._imgData = b.data || "";
+      main = `<div style="display:flex; gap:10px; align-items:flex-start;">
+          <img class="thumb" alt="" style="max-width:96px; max-height:96px; border:1px solid #8886; ${b.data ? "" : "display:none;"}" ${b.data ? `src="${b.data.startsWith("data:") ? b.data : "data:image/png;base64," + b.data}"` : ""}>
+          <div>
+            <input type="file" class="fileIn" accept="image/*">
+            <div class="note imgNote">${b.data ? "" : "画像を選んでください"}</div>
+          </div>
+        </div>`;
+      controls = `
+        <select class="binSel">
+          <option value="threshold" ${b.binarize === "threshold" ? "selected" : ""}>二値化（閾値）</option>
+          <option value="dither" ${b.binarize === "dither" ? "selected" : ""}>二値化（ディザ）</option>
+        </select>
+        <span class="thrWrap" ${b.binarize === "dither" ? 'style="display:none;"' : ""}>閾値 <input type="range" class="thrRange" min="1" max="254" value="${b.threshold}"><input type="text" class="thrNum" size="3" value="${b.threshold}"></span>
+        <label><input type="checkbox" class="invChk" ${b.invert ? "checked" : ""}> 反転</label>
+        <span>高さ ${sizeControls(b)}</span>`;
+    } else if (b.type === "qr") {
+      main = `<input type="text" class="qrText" placeholder="QRにする文字列（URLなど）" style="width:100%; box-sizing:border-box;" value="${(b.text || "").replace(/"/g, "&quot;")}">`;
+      controls = `
+        <label>誤り訂正 <select class="ecSel">${["L", "M", "Q", "H"].map(e => `<option value="${e}" ${e === b.ec ? "selected" : ""}>${e}</option>`).join("")}</select></label>
+        <span>高さ ${sizeControls(b)}</span>`;
+    } else {
+      main = `<textarea placeholder="テキスト（改行で複数行／縦書きでは次の列）">${(b.text || "").replace(/</g, "&lt;")}</textarea>`;
+      controls = `
+        <select class="fontSel">${FONTS.map(f => `<option value="${f.id}" ${f.id === b.font ? "selected" : ""}>${f.label}</option>`).join("")}</select>
+        ${sizeControls(b)}
+        <label><input type="checkbox" class="vertChk" ${b.vertical ? "checked" : ""}> 縦書き</label>`;
+    }
+    div.innerHTML = `${main}<div class="controls">${controls}<button class="upBtn">▲</button><button class="downBtn">▼</button><button class="delBtn">削除</button></div>`;
+    const range = div.querySelector(".sizeRange"), num = div.querySelector(".sizeNum");
+    range.addEventListener("input", () => { num.value = range.value; schedulePreview(); });
+    num.addEventListener("input", () => { range.value = num.value; schedulePreview(); });
+    if (b.type === "image") {
+      const fileIn = div.querySelector(".fileIn"), thumb = div.querySelector(".thumb"), note = div.querySelector(".imgNote");
+      fileIn.addEventListener("change", () => {
+        const f = fileIn.files[0];
+        if (!f) return;
+        const r = new FileReader();
+        r.onload = () => {
+          div._imgData = r.result;
+          thumb.src = r.result;
+          thumb.style.display = "";
+          note.textContent = f.name;
+          schedulePreview();
+        };
+        r.readAsDataURL(f);
+      });
+      const binSel = div.querySelector(".binSel"), thrWrap = div.querySelector(".thrWrap");
+      binSel.addEventListener("change", () => { thrWrap.style.display = binSel.value === "dither" ? "none" : ""; schedulePreview(); });
+      const thrRange = div.querySelector(".thrRange"), thrNum = div.querySelector(".thrNum");
+      thrRange.addEventListener("input", () => { thrNum.value = thrRange.value; schedulePreview(); });
+      thrNum.addEventListener("input", () => { thrRange.value = thrNum.value; schedulePreview(); });
+      div.querySelector(".invChk").addEventListener("change", schedulePreview);
+    } else if (b.type === "qr") {
+      div.querySelector(".qrText").addEventListener("input", schedulePreview);
+      div.querySelector(".ecSel").addEventListener("change", schedulePreview);
+    } else {
+      div.querySelector("textarea").addEventListener("input", schedulePreview);
+      div.querySelector(".fontSel").addEventListener("change", schedulePreview);
+      div.querySelector(".vertChk").addEventListener("change", schedulePreview);
+    }
+    div.querySelector(".delBtn").addEventListener("click", () => { collectDoc(); doc.blocks.splice(i, 1); if (!doc.blocks.length) doc.blocks.push(defaultBlock()); renderBlocks(); schedulePreview(); });
+    div.querySelector(".upBtn").addEventListener("click", () => { collectDoc(); if (i > 0) { [doc.blocks[i-1], doc.blocks[i]] = [doc.blocks[i], doc.blocks[i-1]]; renderBlocks(); schedulePreview(); } });
+    div.querySelector(".downBtn").addEventListener("click", () => { collectDoc(); if (i < doc.blocks.length - 1) { [doc.blocks[i+1], doc.blocks[i]] = [doc.blocks[i], doc.blocks[i+1]]; renderBlocks(); schedulePreview(); } });
+    wrap.appendChild(div);
+  });
+  updateMeta();
+}
+
+function updateMeta() {
+  $("docMeta").textContent = `${doc.tape_mm}mm / ${doc.direction === "along" ? "長手方向" : "幅方向"}`;
+}
+
+function schedulePreview() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(refreshPreview, 350);
+}
+
+async function refreshPreview() {
+  const d = collectDoc();
+  if (!d.blocks.some(b => (b.type === "image" ? !!b.data : !!(b.text || "").trim()))) { $("status").textContent = ""; return; }
+  try {
+    const res = await fetch("api/preview", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(d) });
+    if (!res.ok) { const j = await res.json(); $("status").textContent = "プレビューエラー: " + (j.error || res.status); return; }
+    const blob = await res.blob();
+    $("preview").src = URL.createObjectURL(blob);
+    $("status").textContent = "";
+  } catch (e) { $("status").textContent = "プレビュー失敗: " + e; }
+}
+
+async function loadDocsInto(el, onPick) {
+  const res = await fetch("api/docs");
+  const j = await res.json();
+  el.innerHTML = j.docs.length ? "" : "<div>（保存済みはありません）</div>";
+  j.docs.forEach(d => {
+    const div = document.createElement("div");
+    div.textContent = `${d.name}（${d.tape_mm}mm / ${d.saved_at || ""}）`;
+    div.addEventListener("click", () => onPick(d.name));
+    el.appendChild(div);
+  });
+}
+
+async function openDoc(name) {
+  const res = await fetch("api/docs/" + encodeURIComponent(name));
+  if (!res.ok) { $("status").textContent = "開けませんでした"; return; }
+  doc = await res.json();
+  $("docName").value = doc.name;
+  $("selFrame").value = doc.frame || "none";
+  renderBlocks();
+  schedulePreview();
+}
+
+function applyStartup() {
+  stopPolling();
+  doc.tape_mm = parseInt($("selTape").value, 10);
+  doc.direction = $("selDir").value;
+  $("startup").hidden = true;
+  updateMeta();
+  schedulePreview();
+}
+
+$("btnNew").addEventListener("click", applyStartup);
+$("btnSettings").addEventListener("click", () => {
+  $("selTape").value = String(doc.tape_mm);
+  $("selDir").value = doc.direction;
+  $("startDocList").hidden = true;
+  $("startup").hidden = false;
+  refreshCassette();
+  startPolling();
+});
+$("btnOpenFromStart").addEventListener("click", async () => {
+  $("startDocList").hidden = false;
+  await loadDocsInto($("startDocs"), async name => { await openDoc(name); $("startup").hidden = true; stopPolling(); });
+});
+$("btnAddBlock").addEventListener("click", () => { collectDoc(); doc.blocks.push(defaultBlock()); renderBlocks(); schedulePreview(); });
+$("btnAddImage").addEventListener("click", () => { collectDoc(); doc.blocks.push(defaultImageBlock()); renderBlocks(); schedulePreview(); });
+$("btnAddQr").addEventListener("click", () => { collectDoc(); doc.blocks.push(defaultQrBlock()); renderBlocks(); schedulePreview(); });
+$("btnSave").addEventListener("click", async () => {
+  const d = collectDoc();
+  const name = d.name.trim();
+  if (!name || name === "無題") { $("status").textContent = "保存するにはドキュメント名を付けてください"; return; }
+  const res = await fetch("api/docs/" + encodeURIComponent(name), { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(d) });
+  const j = await res.json();
+  $("status").textContent = j.ok ? `保存しました: ${name}` : "保存失敗: " + (j.error || "");
+});
+$("btnOpen").addEventListener("click", async () => {
+  $("openDialog").hidden = false;
+  await loadDocsInto($("openDocs"), async name => { await openDoc(name); $("openDialog").hidden = true; });
+});
+$("btnCloseOpen").addEventListener("click", () => { $("openDialog").hidden = true; });
+$("btnPrint").addEventListener("click", async () => {
+  const d = collectDoc();
+  if (!confirm(`印刷しますか？（${d.tape_mm}mm / ${d.blocks.length}ブロック）`)) return;
+  $("btnPrint").disabled = true;
+  $("status").textContent = "印刷中…";
+  try {
+    const res = await fetch("api/print", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(d) });
+    const j = await res.json();
+    if (j.log) { $("logBox").hidden = false; $("printLog").textContent = j.log; }
+    $("status").textContent = j.ok ? "印刷しました" : "印刷失敗: " + (j.error || "ログを確認してください");
+  } catch (e) { $("status").textContent = "印刷失敗: " + e; }
+  $("btnPrint").disabled = false;
+});
+$("docName").addEventListener("input", () => { doc.name = $("docName").value; });
+$("selFrame").addEventListener("change", schedulePreview);
+
+let cassetteState = { connected: false, tape_mm: null };
+let cassetteBusy = false;
+let pollTimer = null;
+
+function updateStartButton() {
+  // プリンタ接続済みなのにカセットを特定できない間（蓋が開いている等）は開始不可
+  $("btnNew").disabled = cassetteState.connected && !cassetteState.tape_mm;
+}
+
+async function refreshCassette() {
+  if (cassetteBusy) return;
+  cassetteBusy = true;
+  const btn = $("btnCassette");
+  btn.disabled = true;
+  btn.classList.add("spin");
+  try {
+    const cr = await fetch("api/cassette");
+    const c = await cr.json();
+    cassetteState = { connected: !!c.connected, tape_mm: c.tape_mm || null };
+    if (c.connected && c.tape_mm) {
+      $("selTape").value = String(c.tape_mm);
+      $("cassetteInfo").textContent = `装着カセット: ${c.tape_mm}mm を検出しました`;
+    } else if (c.connected) {
+      $("cassetteInfo").textContent = "カセットを入れてください";
+    } else {
+      $("cassetteInfo").textContent = "プリンタ未接続です（テープ幅は手動で選択してください）";
+    }
+  } catch (e) { $("cassetteInfo").textContent = "カセット確認に失敗しました"; }
+  updateStartButton();
+  btn.disabled = false;
+  btn.classList.remove("spin");
+  cassetteBusy = false;
+}
+$("btnCassette").addEventListener("click", refreshCassette);
+
+function startPolling() {
+  stopPolling();
+  pollTimer = setInterval(refreshCassette, 2000);
+}
+function stopPolling() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+}
+
+(async () => {
+  try {
+    const fr = await fetch("api/fonts");
+    FONTS = (await fr.json()).fonts;
+  } catch (e) { FONTS = []; }
+  try {
+    const fr2 = await fetch("api/frames");
+    const frames = (await fr2.json()).frames;
+    const sel = $("selFrame");
+    frames.forEach(f => {
+      const opt = document.createElement("option");
+      opt.value = f.id;
+      opt.textContent = f.label;
+      sel.appendChild(opt);
+    });
+    sel.value = doc.frame || "none";
+  } catch (e) { /* 枠なしのみで継続 */ }
+  try {
+    const fr3 = await fetch("api/tapes");
+    const tapes = (await fr3.json()).tapes;
+    const selT = $("selTape");
+    const cur = selT.value;
+    selT.innerHTML = "";
+    tapes.forEach(t => {
+      const opt = document.createElement("option");
+      opt.value = String(t.mm);
+      opt.textContent = t.calibrated ? `${t.mm}mm` : `${t.mm}mm（未校正・プレビューのみ）`;
+      selT.appendChild(opt);
+    });
+    selT.value = cur;
+  } catch (e) { /* 静的ラベルで継続 */ }
+  doc.blocks = [defaultBlock()];
+  renderBlocks();
+  await refreshCassette();
+  startPolling();
+})();
+</script>
+</body>
+</html>

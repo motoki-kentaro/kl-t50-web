@@ -1,0 +1,7 @@
+# KL-T50 Web ラベルエディタの依存パッケージ
+# server.py: Pillow / numpy / qrcode、printer.py: pyusb
+# pyusb の動作には別途 libusb-1.0 が必要（Debian/Ubuntu: apt install libusb-1.0-0）
+Pillow>=10.0
+numpy>=1.26
+pyusb>=1.2
+qrcode>=7.4
